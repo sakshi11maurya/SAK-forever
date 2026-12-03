@@ -1,0 +1,394 @@
+{
+  "entities": {
+    "Lead": {
+      "title": "Lead",
+      "description": "Visitor enquiry submitted from the homepage or contact form.",
+      "type": "object",
+      "properties": {
+        "fullName": {
+          "type": "string",
+          "description": "Visitor full name",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "description": "10-digit Indian mobile number for WhatsApp",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[6-9][0-9]{9}$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional email address",
+          "maxLength": 150
+        },
+        "city": {
+          "type": "string",
+          "description": "Visitor city",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "state": {
+          "type": "string",
+          "description": "Visitor state",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "ageConfirmed": {
+          "type": "boolean",
+          "description": "Adult 18+ age confirmation"
+        },
+        "interestType": {
+          "type": "string",
+          "description": "Primary enquiry interest",
+          "enum": [
+            "Work From Home Business Opportunity",
+            "Work From Home Opportunity",
+            "Product Information",
+            "Both"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "description": "Optional enquiry message",
+          "maxLength": 1000
+        },
+        "consent": {
+          "type": "boolean",
+          "description": "Explicit visitor consent to be contacted"
+        },
+        "leadStatus": {
+          "type": "string",
+          "description": "Admin workflow status for the lead",
+          "enum": [
+            "New",
+            "Contacted",
+            "Interested",
+            "Follow-up",
+            "Closed"
+          ]
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the enquiry was submitted"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the lead was last updated"
+        }
+      },
+      "required": [
+        "fullName",
+        "whatsappNumber",
+        "city",
+        "state",
+        "ageConfirmed",
+        "interestType",
+        "consent",
+        "leadStatus",
+        "submittedAt",
+        "updatedAt"
+      ]
+    },
+    "LeadDeduplication": {
+      "title": "LeadDeduplication",
+      "description": "Daily duplicate submission guard keyed by phone number and date.",
+      "type": "object",
+      "properties": {
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when lock was created"
+        }
+      },
+      "required": [
+        "createdAt"
+      ]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Forever Living product item managed by admin.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Product display title",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "description": "Product category",
+          "enum": [
+            "Skincare",
+            "Wellness",
+            "Oral Care",
+            "Other",
+            "Personal Care",
+            "Aloe Vera Products"
+          ]
+        },
+        "shortDescription": {
+          "type": "string",
+          "description": "Brief product summary shown on cards",
+          "minLength": 10,
+          "maxLength": 260
+        },
+        "fullDescription": {
+          "type": "string",
+          "description": "Detailed informational copy shown in product details modal",
+          "minLength": 10,
+          "maxLength": 2000
+        },
+        "features": {
+          "type": "array",
+          "description": "Key verified product features"
+        },
+        "ingredients": {
+          "type": "string",
+          "description": "Verified visible ingredients from product label",
+          "maxLength": 500
+        },
+        "usageNotes": {
+          "type": "string",
+          "description": "Usage guidance and transparency notes",
+          "maxLength": 500
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Primary product image URL",
+          "maxLength": 1000
+        },
+        "imageStoragePath": {
+          "type": "string",
+          "description": "Firebase Storage path for primary product image",
+          "maxLength": 500
+        },
+        "galleryUrls": {
+          "type": "array",
+          "description": "Additional gallery image URLs for product detail view"
+        },
+        "galleryStoragePaths": {
+          "type": "array",
+          "description": "Firebase Storage paths for additional gallery images"
+        },
+        "displayOrder": {
+          "type": "number",
+          "description": "Sort order on storefront"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether product is visible on storefront"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-modified timestamp"
+        }
+      },
+      "required": [
+        "name",
+        "category",
+        "shortDescription",
+        "fullDescription",
+        "imageUrl",
+        "galleryUrls",
+        "displayOrder",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GalleryItem": {
+      "title": "GalleryItem",
+      "description": "Website gallery image item managed via admin dashboard.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Gallery image title",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "caption": {
+          "type": "string",
+          "description": "Short editorial caption",
+          "maxLength": 300
+        },
+        "category": {
+          "type": "string",
+          "description": "Gallery section category",
+          "enum": [
+            "Wellness",
+            "Business",
+            "Skincare",
+            "Lifestyle",
+            "Oral Care"
+          ]
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Image URL",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "storagePath": {
+          "type": "string",
+          "description": "Firebase Storage path if uploaded",
+          "maxLength": 500
+        },
+        "displayOrder": {
+          "type": "number",
+          "description": "Display order"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "title",
+        "category",
+        "imageUrl",
+        "displayOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Configurable hero banner, business opportunity imagery, and WhatsApp settings.",
+      "type": "object",
+      "properties": {
+        "heroBannerUrl": {
+          "type": "string",
+          "description": "Homepage hero banner image URL",
+          "maxLength": 1000
+        },
+        "heroBannerStoragePath": {
+          "type": "string",
+          "description": "Storage path for hero banner",
+          "maxLength": 500
+        },
+        "opportunityImageUrl": {
+          "type": "string",
+          "description": "Work From Home opportunity section image URL",
+          "maxLength": 1000
+        },
+        "opportunityImageStoragePath": {
+          "type": "string",
+          "description": "Storage path for opportunity image",
+          "maxLength": 500
+        },
+        "aboutImageUrl": {
+          "type": "string",
+          "description": "About section image URL",
+          "maxLength": 1000
+        },
+        "aboutImageStoragePath": {
+          "type": "string",
+          "description": "Storage path for about image",
+          "maxLength": 500
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "description": "WhatsApp number with country code (digits only)",
+          "maxLength": 20,
+          "pattern": "^[0-9]{10,15}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "heroBannerUrl",
+        "opportunityImageUrl",
+        "whatsappNumber",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized admin record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Admin email address",
+          "maxLength": 150
+        },
+        "role": {
+          "type": "string",
+          "description": "Admin role",
+          "enum": [
+            "admin"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": [
+        "email",
+        "role",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/leads/{leadId}": {
+      "schema": {
+        "$ref": "#/entities/Lead"
+      },
+      "description": "Private visitor enquiries and lead pipeline records."
+    },
+    "/leadDeduplication/{dedupId}": {
+      "schema": {
+        "$ref": "#/entities/LeadDeduplication"
+      },
+      "description": "Write-once daily phone deduplication records preventing duplicate spam."
+    },
+    "/products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/Product"
+      },
+      "description": "Publicly readable product catalog managed by admins."
+    },
+    "/gallery/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/GalleryItem"
+      },
+      "description": "Publicly readable website gallery images managed by admins."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/SiteSettings"
+      },
+      "description": "Publicly readable brand media banners and WhatsApp contact settings."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Authorized admin accounts keyed by Firebase UID."
+    }
+  }
+}

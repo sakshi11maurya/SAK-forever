@@ -1,0 +1,353 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection health check endpoint (no PII or sensitive data)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'mouryaji9893@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidLead(data) {
+      return data.keys().hasAll([
+          'fullName',
+          'whatsappNumber',
+          'city',
+          'state',
+          'ageConfirmed',
+          'interestType',
+          'consent',
+          'leadStatus',
+          'submittedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fullName',
+          'whatsappNumber',
+          'email',
+          'city',
+          'state',
+          'ageConfirmed',
+          'interestType',
+          'message',
+          'consent',
+          'leadStatus',
+          'submittedAt',
+          'updatedAt'
+        ])
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.whatsappNumber is string && data.whatsappNumber.size() == 10 && data.whatsappNumber.matches('^[6-9][0-9]{9}$')
+        && (!('email' in data) || (data.email is string && data.email.size() <= 150))
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 80
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 80
+        && data.ageConfirmed is bool && data.ageConfirmed == true
+        && data.interestType in [
+          'Work From Home Business Opportunity',
+          'Work From Home Opportunity',
+          'Product Information',
+          'Both'
+        ]
+        && (!('message' in data) || (data.message is string && data.message.size() <= 1000))
+        && data.consent is bool && data.consent == true
+        && data.leadStatus in ['New', 'Contacted', 'Interested', 'Follow-up', 'Closed']
+        && data.submittedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'name',
+          'category',
+          'shortDescription',
+          'fullDescription',
+          'imageUrl',
+          'galleryUrls',
+          'displayOrder',
+          'isActive',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'category',
+          'shortDescription',
+          'fullDescription',
+          'features',
+          'ingredients',
+          'usageNotes',
+          'imageUrl',
+          'imageStoragePath',
+          'galleryUrls',
+          'galleryStoragePaths',
+          'displayOrder',
+          'isActive',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.category in [
+          'Skincare',
+          'Wellness',
+          'Oral Care',
+          'Other',
+          'Personal Care',
+          'Aloe Vera Products'
+        ]
+        && data.shortDescription is string && data.shortDescription.size() >= 10 && data.shortDescription.size() <= 260
+        && data.fullDescription is string && data.fullDescription.size() >= 10 && data.fullDescription.size() <= 2000
+        && (!('features' in data) || (
+          data.features is list
+          && data.features.size() <= 8
+          && (data.features.size() == 0 || (data.features[0] is string && data.features[0].size() <= 200))
+        ))
+        && (!('ingredients' in data) || (data.ingredients is string && data.ingredients.size() <= 500))
+        && (!('usageNotes' in data) || (data.usageNotes is string && data.usageNotes.size() <= 500))
+        && data.imageUrl is string && data.imageUrl.size() <= 1000
+        && (!('imageStoragePath' in data) || (data.imageStoragePath is string && data.imageStoragePath.size() <= 500))
+        && data.galleryUrls is list && data.galleryUrls.size() <= 8
+        && (data.galleryUrls.size() == 0 || (data.galleryUrls[0] is string && data.galleryUrls[0].size() <= 1000))
+        && (!('galleryStoragePaths' in data) || (
+          data.galleryStoragePaths is list
+          && data.galleryStoragePaths.size() <= 8
+          && (data.galleryStoragePaths.size() == 0 || (data.galleryStoragePaths[0] is string && data.galleryStoragePaths[0].size() <= 500))
+        ))
+        && data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 1000
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGalleryItem(data) {
+      return data.keys().hasAll([
+          'title',
+          'category',
+          'imageUrl',
+          'displayOrder',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title',
+          'caption',
+          'category',
+          'imageUrl',
+          'storagePath',
+          'displayOrder',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && (!('caption' in data) || (data.caption is string && data.caption.size() <= 300))
+        && data.category in ['Wellness', 'Business', 'Skincare', 'Lifestyle', 'Oral Care']
+        && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 1000
+        && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 500))
+        && data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll([
+          'heroBannerUrl',
+          'opportunityImageUrl',
+          'whatsappNumber',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'heroBannerUrl',
+          'heroBannerStoragePath',
+          'opportunityImageUrl',
+          'opportunityImageStoragePath',
+          'aboutImageUrl',
+          'aboutImageStoragePath',
+          'whatsappNumber',
+          'updatedAt'
+        ])
+        && data.heroBannerUrl is string && data.heroBannerUrl.size() <= 1000
+        && (!('heroBannerStoragePath' in data) || (data.heroBannerStoragePath is string && data.heroBannerStoragePath.size() <= 500))
+        && data.opportunityImageUrl is string && data.opportunityImageUrl.size() <= 1000
+        && (!('opportunityImageStoragePath' in data) || (data.opportunityImageStoragePath is string && data.opportunityImageStoragePath.size() <= 500))
+        && (!('aboutImageUrl' in data) || (data.aboutImageUrl is string && data.aboutImageUrl.size() <= 1000))
+        && (!('aboutImageStoragePath' in data) || (data.aboutImageStoragePath is string && data.aboutImageStoragePath.size() <= 500))
+        && data.whatsappNumber is string && data.whatsappNumber.size() >= 10 && data.whatsappNumber.size() <= 20 && data.whatsappNumber.matches('^[0-9]{10,20}$')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['email', 'role', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Match Blocks
+    // -------------------------------------------------------------------------
+
+    // Leads: Private PII. Public create only with strict New status & adult consent.
+    match /leads/{leadId} {
+      allow get: if isAdmin() && isValidId(leadId);
+      allow list: if isAdmin();
+      allow create: if isValidId(leadId)
+        && isValidLead(incoming())
+        && incoming().leadStatus == 'New'
+        && incoming().submittedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(leadId)
+        && isValidLead(incoming())
+        && incoming().submittedAt == existing().submittedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['leadStatus', 'message', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(leadId);
+    }
+
+    // Daily duplicate submission guard (no public read/update)
+    match /leadDeduplication/{dedupId} {
+      allow read: if false;
+      allow create: if isValidId(dedupId)
+        && dedupId.matches('^[6-9][0-9]{9}_[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && incoming().keys().hasAll(['createdAt'])
+        && incoming().keys().hasOnly(['createdAt'])
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(dedupId);
+    }
+
+    // Products: Public catalog read, Admin-only write
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'category',
+          'shortDescription',
+          'fullDescription',
+          'features',
+          'ingredients',
+          'usageNotes',
+          'imageUrl',
+          'imageStoragePath',
+          'galleryUrls',
+          'galleryStoragePaths',
+          'displayOrder',
+          'isActive',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // Gallery: Public read, Admin-only write
+    match /gallery/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(itemId)
+        && isValidGalleryItem(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(itemId)
+        && isValidGalleryItem(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'caption',
+          'category',
+          'imageUrl',
+          'storagePath',
+          'displayOrder',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    // Site Settings: Public read, Admin-only write
+    match /siteSettings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(settingId)
+        && isValidSiteSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(settingId)
+        && isValidSiteSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'heroBannerUrl',
+          'heroBannerStoragePath',
+          'opportunityImageUrl',
+          'opportunityImageStoragePath',
+          'aboutImageUrl',
+          'aboutImageStoragePath',
+          'whatsappNumber',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+
+    // Admins: Verified self-check or Admin management
+    match /admins/{adminId} {
+      allow get: if isSignedIn()
+        && isValidId(adminId)
+        && request.auth.token.email_verified == true
+        && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(adminId)
+        && isValidAdminUser(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminId) && adminId != request.auth.uid;
+    }
+  }
+}
