@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Check, Eye, MessageCircle, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { resolveProductImageUrl } from '../data/defaults';
-import { buildWhatsAppUrl } from '../lib/firebase';
+import { buildWhatsAppUrl } from '../lib/utils';
 import type { ProductItem } from '../types';
 import { ResilientImage } from './ResilientImage';
 

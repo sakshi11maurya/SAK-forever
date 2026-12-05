@@ -11,7 +11,7 @@ import {
   DEFAULT_WHATSAPP_MESSAGE,
   HERO_IMAGE_FALLBACK,
 } from '../data/defaults';
-import { buildWhatsAppUrl } from '../lib/firebase';
+import { buildWhatsAppUrl } from '../lib/utils';
 import { LeadEnquiryForm } from './LeadEnquiryForm';
 import { ResilientImage } from './ResilientImage';
 

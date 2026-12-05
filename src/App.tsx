@@ -1,11 +1,4 @@
-import { useEffect, useState } from 'react';
-import {
-  collection,
-  doc,
-  onSnapshot,
-  orderBy,
-  query,
-} from 'firebase/firestore';
+import { useCallback, useEffect, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { EditorialSections } from './components/EditorialSections';
@@ -22,176 +15,159 @@ import {
   resolveProductImageUrl,
 } from './data/defaults';
 import {
-  db,
-  handleFirestoreError,
-  OperationType,
-  testConnection,
-} from './lib/firebase';
+  isSupabaseConfigured,
+  mapGalleryRow,
+  mapProductRow,
+  mapSiteSettingsRow,
+  supabase,
+} from './lib/supabase';
 import type { GalleryItem, ProductItem, SiteSettings } from './types';
 
+function checkIsAdminUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  return (
+    window.location.hash === '#admin' || params.get('view') === 'admin'
+  );
+}
+
 export default function App() {
-  const [isAdminView, setIsAdminView] = useState<boolean>(() => {
-    return window.location.hash === '#admin';
-  });
+  const [isAdminView, setIsAdminView] = useState<boolean>(checkIsAdminUrl);
   const [legalModal, setLegalModal] = useState<'privacy' | 'disclaimer' | null>(
     null,
   );
 
   const [products, setProducts] = useState<ProductItem[]>(DEFAULT_PRODUCTS);
-  const [hasFirestoreProducts, setHasFirestoreProducts] = useState(false);
-  const [productsLoading, setProductsLoading] = useState(true);
+  const [hasSupabaseProducts, setHasSupabaseProducts] = useState(false);
+  const [productsLoading, setProductsLoading] = useState(isSupabaseConfigured);
 
   const [galleryItems, setGalleryItems] =
     useState<GalleryItem[]>(DEFAULT_GALLERY);
-  const [hasFirestoreGallery, setHasFirestoreGallery] = useState(false);
+  const [hasSupabaseGallery, setHasSupabaseGallery] = useState(false);
 
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(
     DEFAULT_SITE_SETTINGS,
   );
-  const [hasFirestoreSettings, setHasFirestoreSettings] = useState(false);
+  const [hasSupabaseSettings, setHasSupabaseSettings] = useState(false);
 
-  useEffect(() => {
-    void testConnection();
-  }, []);
+  const refreshStorefrontData = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      setProducts(DEFAULT_PRODUCTS);
+      setGalleryItems(DEFAULT_GALLERY);
+      setSiteSettings(DEFAULT_SITE_SETTINGS);
+      setHasSupabaseProducts(false);
+      setHasSupabaseGallery(false);
+      setHasSupabaseSettings(false);
+      setProductsLoading(false);
+      return;
+    }
 
-  useEffect(() => {
-    const handleHashChange = () => {
-      setIsAdminView(window.location.hash === '#admin');
-    };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
-  }, []);
+    try {
+      const [productsRes, galleryRes, settingsRes] = await Promise.all([
+        supabase
+          .from('products')
+          .select('*')
+          .order('display_order', { ascending: true }),
+        supabase
+          .from('gallery')
+          .select('*')
+          .order('display_order', { ascending: true }),
+        supabase
+          .from('site_settings')
+          .select('*')
+          .eq('id', 'main')
+          .maybeSingle(),
+      ]);
 
-  // Live Firestore Products (with automatic display of the 6 verified Forever Living products if Firestore only has legacy empty placeholders)
-  useEffect(() => {
-    const q = query(
-      collection(db, 'products'),
-      orderBy('displayOrder', 'asc'),
-    );
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
-        const docs = snapshot.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            name: data.name,
-            category: data.category,
-            shortDescription: data.shortDescription,
-            fullDescription: data.fullDescription,
-            features: data.features || [],
-            ingredients: data.ingredients || '',
-            usageNotes: data.usageNotes,
-            imageUrl: data.imageUrl,
-            imageStoragePath: data.imageStoragePath,
-            galleryUrls: data.galleryUrls || [],
-            galleryStoragePaths: data.galleryStoragePaths || [],
-            displayOrder: data.displayOrder ?? 0,
-            isActive: data.isActive ?? true,
-            createdAt: data.createdAt ?? null,
-            updatedAt: data.updatedAt ?? null,
-          } as ProductItem;
-        });
-
+      if (!productsRes.error && productsRes.data) {
+        const mappedProducts = productsRes.data.map((row) =>
+          mapProductRow(row as Record<string, unknown>),
+        );
         const onlyLegacyEmptyDocs =
-          docs.length > 0 &&
-          docs.every(
+          mappedProducts.length > 0 &&
+          mappedProducts.every(
             (item) =>
               LEGACY_STARTER_IDS.has(item.id) &&
               !resolveProductImageUrl(item.imageUrl),
           );
 
-        if (docs.length === 0 || onlyLegacyEmptyDocs) {
-          setHasFirestoreProducts(false);
+        if (mappedProducts.length === 0 || onlyLegacyEmptyDocs) {
+          setHasSupabaseProducts(false);
           setProducts(DEFAULT_PRODUCTS);
         } else {
-          setHasFirestoreProducts(true);
-          setProducts(docs);
+          setHasSupabaseProducts(true);
+          setProducts(mappedProducts);
         }
-        setProductsLoading(false);
-      },
-      (error) => {
-        setProductsLoading(false);
-        handleFirestoreError(error, OperationType.LIST, 'products');
-      },
-    );
-    return () => unsub();
+      } else {
+        setHasSupabaseProducts(false);
+        setProducts(DEFAULT_PRODUCTS);
+      }
+
+      if (!galleryRes.error && galleryRes.data && galleryRes.data.length > 0) {
+        setHasSupabaseGallery(true);
+        setGalleryItems(
+          galleryRes.data.map((row) =>
+            mapGalleryRow(row as Record<string, unknown>),
+          ),
+        );
+      } else {
+        setHasSupabaseGallery(false);
+        setGalleryItems(DEFAULT_GALLERY);
+      }
+
+      if (!settingsRes.error && settingsRes.data) {
+        setHasSupabaseSettings(true);
+        setSiteSettings(
+          mapSiteSettingsRow(
+            settingsRes.data as Record<string, unknown>,
+            DEFAULT_SITE_SETTINGS,
+          ),
+        );
+      } else {
+        setHasSupabaseSettings(false);
+        setSiteSettings(DEFAULT_SITE_SETTINGS);
+      }
+    } catch (error) {
+      console.warn('Storefront Supabase sync fallback to defaults:', error);
+    } finally {
+      setProductsLoading(false);
+    }
   }, []);
 
-  // Live Firestore Gallery
   useEffect(() => {
-    const q = query(collection(db, 'gallery'), orderBy('displayOrder', 'asc'));
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
-        if (snapshot.empty) {
-          setHasFirestoreGallery(false);
-          setGalleryItems(DEFAULT_GALLERY);
-        } else {
-          setHasFirestoreGallery(true);
-          setGalleryItems(
-            snapshot.docs.map((d) => {
-              const data = d.data();
-              return {
-                id: d.id,
-                title: data.title,
-                caption: data.caption,
-                category: data.category,
-                imageUrl: data.imageUrl,
-                storagePath: data.storagePath,
-                displayOrder: data.displayOrder ?? 0,
-                createdAt: data.createdAt ?? null,
-                updatedAt: data.updatedAt ?? null,
-              };
-            }),
-          );
-        }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'gallery');
-      },
-    );
-    return () => unsub();
+    void refreshStorefrontData();
+  }, [refreshStorefrontData]);
+
+  useEffect(() => {
+    const handleLocationChange = () => {
+      setIsAdminView(checkIsAdminUrl());
+    };
+    window.addEventListener('hashchange', handleLocationChange);
+    window.addEventListener('popstate', handleLocationChange);
+    return () => {
+      window.removeEventListener('hashchange', handleLocationChange);
+      window.removeEventListener('popstate', handleLocationChange);
+    };
   }, []);
 
-  // Live Firestore Site Settings
-  useEffect(() => {
-    const unsub = onSnapshot(
-      doc(db, 'siteSettings', 'main'),
-      (snap) => {
-        if (!snap.exists()) {
-          setHasFirestoreSettings(false);
-          setSiteSettings(DEFAULT_SITE_SETTINGS);
-        } else {
-          setHasFirestoreSettings(true);
-          const data = snap.data();
-          setSiteSettings({
-            heroBannerUrl:
-              data.heroBannerUrl || DEFAULT_SITE_SETTINGS.heroBannerUrl,
-            heroBannerStoragePath: data.heroBannerStoragePath || '',
-            opportunityImageUrl:
-              data.opportunityImageUrl ||
-              DEFAULT_SITE_SETTINGS.opportunityImageUrl,
-            opportunityImageStoragePath: data.opportunityImageStoragePath || '',
-            aboutImageUrl:
-              data.aboutImageUrl || DEFAULT_SITE_SETTINGS.aboutImageUrl,
-            aboutImageStoragePath: data.aboutImageStoragePath || '',
-            whatsappNumber:
-              data.whatsappNumber || DEFAULT_SITE_SETTINGS.whatsappNumber,
-            updatedAt: data.updatedAt ?? null,
-          });
-        }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.GET, 'siteSettings/main');
-      },
-    );
-    return () => unsub();
-  }, []);
+  const clearAdminUrlParams = () => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('view');
+      url.searchParams.delete('code');
+      url.searchParams.delete('error');
+      url.searchParams.delete('error_code');
+      url.searchParams.delete('error_description');
+      url.hash = '';
+      window.history.replaceState({}, '', url.pathname + url.search);
+    } catch {
+      window.location.hash = '';
+    }
+  };
 
   const scrollToElement = (id: string) => {
     if (isAdminView) {
-      window.location.hash = '';
+      clearAdminUrlParams();
       setIsAdminView(false);
       window.setTimeout(() => {
         document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
@@ -208,7 +184,7 @@ export default function App() {
   };
 
   const goHome = () => {
-    window.location.hash = '';
+    clearAdminUrlParams();
     setIsAdminView(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -230,9 +206,10 @@ export default function App() {
               products={products}
               galleryItems={galleryItems}
               siteSettings={siteSettings}
-              hasFirestoreProducts={hasFirestoreProducts}
-              hasFirestoreGallery={hasFirestoreGallery}
-              hasFirestoreSettings={hasFirestoreSettings}
+              hasSupabaseProducts={hasSupabaseProducts}
+              hasSupabaseGallery={hasSupabaseGallery}
+              hasSupabaseSettings={hasSupabaseSettings}
+              onDataChanged={refreshStorefrontData}
               onExitAdmin={goHome}
             />
           </main>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Menu, MessageCircle, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { buildWhatsAppUrl } from '../lib/firebase';
+import { buildWhatsAppUrl } from '../lib/utils';
 import { DEFAULT_WHATSAPP_MESSAGE } from '../data/defaults';
 
 interface HeaderProps {

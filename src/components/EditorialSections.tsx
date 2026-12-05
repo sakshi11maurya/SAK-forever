@@ -12,7 +12,7 @@ import {
   DEFAULT_WHATSAPP_MESSAGE,
   isLegacyProductPlaceholder,
 } from '../data/defaults';
-import { buildWhatsAppUrl } from '../lib/firebase';
+import { buildWhatsAppUrl } from '../lib/utils';
 import type { GalleryItem } from '../types';
 import { ResilientImage } from './ResilientImage';
 

@@ -5,15 +5,15 @@
       "description": "Visitor enquiry submitted from the homepage or contact form.",
       "type": "object",
       "properties": {
-        "fullName": {
+        "name": {
           "type": "string",
           "description": "Visitor full name",
           "minLength": 2,
           "maxLength": 100
         },
-        "whatsappNumber": {
+        "phone": {
           "type": "string",
-          "description": "10-digit Indian mobile number for WhatsApp",
+          "description": "10-digit Indian mobile number",
           "minLength": 10,
           "maxLength": 10,
           "pattern": "^[6-9][0-9]{9}$"
@@ -25,23 +25,21 @@
         },
         "city": {
           "type": "string",
-          "description": "Visitor city",
-          "minLength": 2,
+          "description": "Optional visitor city",
           "maxLength": 80
         },
         "state": {
           "type": "string",
-          "description": "Visitor state",
-          "minLength": 2,
+          "description": "Optional visitor state",
           "maxLength": 80
         },
         "ageConfirmed": {
           "type": "boolean",
-          "description": "Adult 18+ age confirmation"
+          "description": "Adult 18+ age confirmation (required for business opportunity enquiries)"
         },
-        "interestType": {
+        "interest": {
           "type": "string",
-          "description": "Primary enquiry interest",
+          "description": "Primary enquiry interest / service",
           "enum": [
             "Work From Home Business Opportunity",
             "Work From Home Opportunity",
@@ -58,7 +56,7 @@
           "type": "boolean",
           "description": "Explicit visitor consent to be contacted"
         },
-        "leadStatus": {
+        "status": {
           "type": "string",
           "description": "Admin workflow status for the lead",
           "enum": [
@@ -66,10 +64,11 @@
             "Contacted",
             "Interested",
             "Follow-up",
-            "Closed"
+            "Converted",
+            "Not Interested"
           ]
         },
-        "submittedAt": {
+        "createdAt": {
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp when the enquiry was submitted"
@@ -81,15 +80,12 @@
         }
       },
       "required": [
-        "fullName",
-        "whatsappNumber",
-        "city",
-        "state",
-        "ageConfirmed",
-        "interestType",
+        "name",
+        "phone",
+        "interest",
+        "status",
         "consent",
-        "leadStatus",
-        "submittedAt",
+        "createdAt",
         "updatedAt"
       ]
     },

@@ -14,7 +14,7 @@ import {
   DEFAULT_WHATSAPP_MESSAGE,
   OPPORTUNITY_IMAGE_FALLBACK,
 } from '../data/defaults';
-import { buildWhatsAppUrl } from '../lib/firebase';
+import { buildWhatsAppUrl } from '../lib/utils';
 import { ResilientImage } from './ResilientImage';
 
 interface OpportunitySectionProps {

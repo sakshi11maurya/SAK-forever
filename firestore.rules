@@ -46,47 +46,45 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     function isValidLead(data) {
       return data.keys().hasAll([
-          'fullName',
-          'whatsappNumber',
-          'city',
-          'state',
-          'ageConfirmed',
-          'interestType',
+          'name',
+          'phone',
+          'interest',
+          'status',
           'consent',
-          'leadStatus',
-          'submittedAt',
+          'createdAt',
           'updatedAt'
         ])
         && data.keys().hasOnly([
-          'fullName',
-          'whatsappNumber',
+          'name',
+          'phone',
           'email',
           'city',
           'state',
-          'ageConfirmed',
-          'interestType',
+          'interest',
           'message',
+          'status',
+          'ageConfirmed',
           'consent',
-          'leadStatus',
-          'submittedAt',
+          'createdAt',
           'updatedAt'
         ])
-        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
-        && data.whatsappNumber is string && data.whatsappNumber.size() == 10 && data.whatsappNumber.matches('^[6-9][0-9]{9}$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.phone is string && data.phone.size() == 10 && data.phone.matches('^[6-9][0-9]{9}$')
         && (!('email' in data) || (data.email is string && data.email.size() <= 150))
-        && data.city is string && data.city.size() >= 2 && data.city.size() <= 80
-        && data.state is string && data.state.size() >= 2 && data.state.size() <= 80
-        && data.ageConfirmed is bool && data.ageConfirmed == true
-        && data.interestType in [
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 80))
+        && data.interest in [
           'Work From Home Business Opportunity',
           'Work From Home Opportunity',
           'Product Information',
           'Both'
         ]
+        && (!('ageConfirmed' in data) || data.ageConfirmed is bool)
+        && (!(data.interest in ['Work From Home Business Opportunity', 'Work From Home Opportunity', 'Both']) || (data.ageConfirmed is bool && data.ageConfirmed == true))
         && (!('message' in data) || (data.message is string && data.message.size() <= 1000))
         && data.consent is bool && data.consent == true
-        && data.leadStatus in ['New', 'Contacted', 'Interested', 'Follow-up', 'Closed']
-        && data.submittedAt is timestamp
+        && data.status in ['New', 'Contacted', 'Interested', 'Follow-up', 'Converted', 'Not Interested']
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -227,15 +225,36 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(leadId)
         && isValidLead(incoming())
-        && incoming().leadStatus == 'New'
-        && incoming().submittedAt == request.time
+        && incoming().status == 'New'
+        && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isAdmin()
         && isValidId(leadId)
         && isValidLead(incoming())
-        && incoming().submittedAt == existing().submittedAt
+        && (
+          ('createdAt' in existing() && incoming().createdAt == existing().createdAt)
+          || (!('createdAt' in existing()) && 'submittedAt' in existing() && incoming().createdAt == existing().submittedAt)
+        )
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['leadStatus', 'message', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'phone',
+          'email',
+          'city',
+          'state',
+          'interest',
+          'message',
+          'status',
+          'ageConfirmed',
+          'consent',
+          'createdAt',
+          'updatedAt',
+          'fullName',
+          'whatsappNumber',
+          'interestType',
+          'leadStatus',
+          'submittedAt'
+        ]);
       allow delete: if isAdmin() && isValidId(leadId);
     }
 

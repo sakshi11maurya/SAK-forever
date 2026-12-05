@@ -11,30 +11,22 @@ import {
   X,
 } from 'lucide-react';
 import {
-  deleteDoc,
-  doc,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  writeBatch,
-} from 'firebase/firestore';
-import {
   isLegacyProductPlaceholder,
   resolveProductImageUrl,
 } from '../data/defaults';
 import {
-  db,
   deleteMediaFile,
-  handleFirestoreError,
-  OperationType,
+  formatSupabaseError,
+  getSupabaseClient,
   uploadMediaFile,
-} from '../lib/firebase';
+} from '../lib/supabase';
 import type { ProductCategory, ProductItem } from '../types';
 import { ResilientImage } from './ResilientImage';
 
 interface AdminProductsTabProps {
   products: ProductItem[];
   onNotify: (msg: string, type?: 'success' | 'error') => void;
+  onDataChanged: () => Promise<void> | void;
 }
 
 const PRODUCT_CATEGORIES: ProductCategory[] = [
@@ -65,6 +57,7 @@ interface ProductFormState {
 export function AdminProductsTab({
   products,
   onNotify,
+  onDataChanged,
 }: AdminProductsTabProps) {
   const [editorOpen, setEditorOpen] = useState(false);
   const [formState, setFormState] = useState<ProductFormState | null>(null);
@@ -171,7 +164,7 @@ export function AdminProductsTab({
       setQuickUploadingId(null);
       const msg = err instanceof Error ? err.message : String(err);
       onNotify(
-        `Photo upload failed for "${product.name}": ${msg}. Please ensure Firebase Storage is enabled in your Firebase Console.`,
+        `Photo upload failed for "${product.name}": ${msg}. Please ensure the Supabase Storage bucket "sak-media" exists.`,
         'error',
       );
       return;
@@ -182,38 +175,34 @@ export function AdminProductsTab({
       .filter(Boolean);
 
     try {
-      if (product.createdAt) {
-        await updateDoc(doc(db, 'products', product.id), {
-          imageUrl: uploadedUrl,
-          imageStoragePath: uploadedPath,
-          galleryUrls: cleanGallery,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        await setDoc(doc(db, 'products', product.id), {
+      const client = getSupabaseClient();
+      const { error } = await client.from('products').upsert(
+        {
+          id: product.id,
           name: product.name,
           category: product.category,
-          shortDescription: product.shortDescription,
-          fullDescription: product.fullDescription,
+          short_description: product.shortDescription,
+          full_description: product.fullDescription,
           features: product.features || [],
           ingredients: product.ingredients || '',
-          usageNotes: product.usageNotes || '',
-          imageUrl: uploadedUrl,
-          imageStoragePath: uploadedPath,
-          galleryUrls: cleanGallery,
-          galleryStoragePaths: product.galleryStoragePaths || [],
-          displayOrder: product.displayOrder,
-          isActive: product.isActive,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+          usage_notes: product.usageNotes || '',
+          image_url: uploadedUrl,
+          image_storage_path: uploadedPath,
+          gallery_urls: cleanGallery,
+          gallery_storage_paths: product.galleryStoragePaths || [],
+          display_order: product.displayOrder,
+          is_active: product.isActive,
+        },
+        { onConflict: 'id' },
+      );
+
+      if (error) throw error;
+      await onDataChanged();
       onNotify(`Uploaded updated photograph for "${product.name}".`);
     } catch (error) {
-      handleFirestoreError(
-        error,
-        OperationType.WRITE,
-        `products/${product.id}`,
+      onNotify(
+        `Failed to save product image: ${formatSupabaseError(error)}`,
+        'error',
       );
     } finally {
       setQuickUploadingId(null);
@@ -223,26 +212,32 @@ export function AdminProductsTab({
   const handleClearAllLegacyPlaceholders = async () => {
     setClearingLegacy(true);
     try {
-      const batch = writeBatch(db);
+      const client = getSupabaseClient();
       for (const p of products) {
         if (
           p.createdAt &&
           (isLegacyProductPlaceholder(p.imageUrl) ||
             (p.galleryUrls || []).some(isLegacyProductPlaceholder))
         ) {
-          batch.update(doc(db, 'products', p.id), {
-            imageUrl: resolveProductImageUrl(p.imageUrl),
-            galleryUrls: (p.galleryUrls || [])
-              .map(resolveProductImageUrl)
-              .filter(Boolean),
-            updatedAt: serverTimestamp(),
-          });
+          const { error } = await client
+            .from('products')
+            .update({
+              image_url: resolveProductImageUrl(p.imageUrl),
+              gallery_urls: (p.galleryUrls || [])
+                .map(resolveProductImageUrl)
+                .filter(Boolean),
+            })
+            .eq('id', p.id);
+          if (error) throw error;
         }
       }
-      await batch.commit();
-      onNotify('Cleared all old placeholder image links from Firestore.');
+      await onDataChanged();
+      onNotify('Cleared all old placeholder image links from Supabase.');
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'products');
+      onNotify(
+        `Failed to clear placeholders: ${formatSupabaseError(error)}`,
+        'error',
+      );
     } finally {
       setClearingLegacy(false);
     }
@@ -367,7 +362,7 @@ export function AdminProductsTab({
       setUploadProgress(null);
       const msg = err instanceof Error ? err.message : String(err);
       onNotify(
-        `Firebase Storage upload failed: ${msg}. Please ensure Firebase Storage is enabled in your Firebase Console and storage.rules are deployed.`,
+        `Supabase Storage upload failed: ${msg}. Please ensure bucket "sak-media" is created and storage policies are applied.`,
         'error',
       );
       return;
@@ -378,41 +373,43 @@ export function AdminProductsTab({
       formState.id ||
       `prod_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-    const payload: Record<string, unknown> = {
-      name: trimmedName,
-      category: formState.category,
-      shortDescription: trimmedShort,
-      fullDescription: trimmedFull,
-      features: parsedFeatures,
-      ingredients: trimmedIngredients.slice(0, 500),
-      usageNotes: trimmedUsage.slice(0, 500),
-      imageUrl: finalMainUrl,
-      imageStoragePath: finalMainStoragePath,
-      galleryUrls: finalGalleryUrls.slice(0, 8),
-      galleryStoragePaths: finalGalleryStoragePaths.slice(0, 8),
-      displayOrder: Math.max(
-        0,
-        Math.min(1000, Number(formState.displayOrder) || 0),
-      ),
-      isActive: Boolean(formState.isActive),
-      updatedAt: serverTimestamp(),
-    };
-
     try {
-      if (isUpdate && formState.createdAt) {
-        await updateDoc(doc(db, 'products', productId), payload);
-        onNotify(`Updated product "${trimmedName}".`);
-      } else {
-        payload.createdAt = serverTimestamp();
-        await setDoc(doc(db, 'products', productId), payload);
-        onNotify(`Published new product "${trimmedName}".`);
-      }
+      const client = getSupabaseClient();
+      const { error } = await client.from('products').upsert(
+        {
+          id: productId,
+          name: trimmedName,
+          category: formState.category,
+          short_description: trimmedShort,
+          full_description: trimmedFull,
+          features: parsedFeatures,
+          ingredients: trimmedIngredients.slice(0, 500),
+          usage_notes: trimmedUsage.slice(0, 500),
+          image_url: finalMainUrl,
+          image_storage_path: finalMainStoragePath,
+          gallery_urls: finalGalleryUrls.slice(0, 8),
+          gallery_storage_paths: finalGalleryStoragePaths.slice(0, 8),
+          display_order: Math.max(
+            0,
+            Math.min(1000, Number(formState.displayOrder) || 0),
+          ),
+          is_active: Boolean(formState.isActive),
+        },
+        { onConflict: 'id' },
+      );
+
+      if (error) throw error;
+      await onDataChanged();
+      onNotify(
+        isUpdate
+          ? `Updated product "${trimmedName}".`
+          : `Published new product "${trimmedName}".`,
+      );
       closeEditor();
     } catch (error) {
-      handleFirestoreError(
-        error,
-        isUpdate ? OperationType.UPDATE : OperationType.CREATE,
-        `products/${productId}`,
+      onNotify(
+        `Failed to save product: ${formatSupabaseError(error)}`,
+        'error',
       );
     } finally {
       setSaving(false);
@@ -431,13 +428,18 @@ export function AdminProductsTab({
       for (const path of target.galleryStoragePaths || []) {
         await deleteMediaFile(path);
       }
-      await deleteDoc(doc(db, 'products', target.id));
+      const client = getSupabaseClient();
+      const { error } = await client
+        .from('products')
+        .delete()
+        .eq('id', target.id);
+      if (error) throw error;
+      await onDataChanged();
       onNotify(`Deleted product "${target.name}".`);
     } catch (error) {
-      handleFirestoreError(
-        error,
-        OperationType.DELETE,
-        `products/${target.id}`,
+      onNotify(
+        `Failed to delete product: ${formatSupabaseError(error)}`,
+        'error',
       );
     }
   };
@@ -877,7 +879,7 @@ export function AdminProductsTab({
 
               {uploadProgress !== null && (
                 <div className="text-xs text-[#96722E] font-mono tabular-nums">
-                  Uploading media to Firebase Storage: {uploadProgress}%
+                  Uploading media to Supabase Storage: {uploadProgress}%
                 </div>
               )}
 

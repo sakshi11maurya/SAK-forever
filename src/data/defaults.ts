@@ -1,6 +1,11 @@
 import type { GalleryItem, ProductItem, SiteSettings } from '../types';
 
-export const AUTHORIZED_ADMIN_EMAIL = 'mouryaji9893@gmail.com';
+export const AUTHORIZED_ADMIN_EMAIL = (
+  import.meta.env.VITE_ADMIN_EMAIL || 'mouryaji9893@gmail.com'
+)
+  .trim()
+  .toLowerCase();
+
 
 export const DEFAULT_WHATSAPP_NUMBER = '919893000000';
 

@@ -8,12 +8,6 @@ import {
   Upload,
 } from 'lucide-react';
 import {
-  deleteDoc,
-  doc,
-  serverTimestamp,
-  setDoc,
-} from 'firebase/firestore';
-import {
   ABOUT_IMAGE_FALLBACK,
   DEFAULT_WHATSAPP_NUMBER,
   HERO_IMAGE_FALLBACK,
@@ -21,12 +15,11 @@ import {
   OPPORTUNITY_IMAGE_FALLBACK,
 } from '../data/defaults';
 import {
-  db,
   deleteMediaFile,
-  handleFirestoreError,
-  OperationType,
+  formatSupabaseError,
+  getSupabaseClient,
   uploadMediaFile,
-} from '../lib/firebase';
+} from '../lib/supabase';
 import type { GalleryCategory, GalleryItem, SiteSettings } from '../types';
 import { ResilientImage } from './ResilientImage';
 
@@ -34,6 +27,7 @@ interface AdminMediaTabProps {
   siteSettings: SiteSettings;
   galleryItems: GalleryItem[];
   onNotify: (msg: string, type?: 'success' | 'error') => void;
+  onDataChanged: () => Promise<void> | void;
 }
 
 const GALLERY_CATEGORIES: GalleryCategory[] = [
@@ -48,6 +42,7 @@ export function AdminMediaTab({
   siteSettings,
   galleryItems,
   onNotify,
+  onDataChanged,
 }: AdminMediaTabProps) {
   const [whatsappInput, setWhatsappInput] = useState(
     siteSettings.whatsappNumber || DEFAULT_WHATSAPP_NUMBER,
@@ -133,26 +128,36 @@ export function AdminMediaTab({
       setSavingSettings(false);
       const msg = err instanceof Error ? err.message : String(err);
       onNotify(
-        `Storage upload failed: ${msg}. Verify Firebase Storage is enabled in your Firebase Console.`,
+        `Storage upload failed: ${msg}. Verify bucket "sak-media" exists in Supabase Storage.`,
         'error',
       );
       return;
     }
 
     try {
-      await setDoc(doc(db, 'siteSettings', 'main'), {
-        heroBannerUrl: nextHeroUrl,
-        heroBannerStoragePath: nextHeroPath,
-        opportunityImageUrl: nextOppUrl,
-        opportunityImageStoragePath: nextOppPath,
-        aboutImageUrl: nextAboutUrl,
-        aboutImageStoragePath: nextAboutPath,
-        whatsappNumber: cleanPhone,
-        updatedAt: serverTimestamp(),
-      });
+      const client = getSupabaseClient();
+      const { error } = await client.from('site_settings').upsert(
+        {
+          id: 'main',
+          hero_banner_url: nextHeroUrl,
+          hero_banner_storage_path: nextHeroPath,
+          opportunity_image_url: nextOppUrl,
+          opportunity_image_storage_path: nextOppPath,
+          about_image_url: nextAboutUrl,
+          about_image_storage_path: nextAboutPath,
+          whatsapp_number: cleanPhone,
+        },
+        { onConflict: 'id' },
+      );
+
+      if (error) throw error;
+      await onDataChanged();
       onNotify('Saved brand banners and WhatsApp settings.');
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'siteSettings/main');
+      onNotify(
+        `Failed to save site settings: ${formatSupabaseError(error)}`,
+        'error',
+      );
     } finally {
       setSavingSettings(false);
     }
@@ -216,24 +221,33 @@ export function AdminMediaTab({
 
     const itemId = `gal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     try {
-      await setDoc(doc(db, 'gallery', itemId), {
-        title,
-        caption: galleryCaption.trim(),
-        category: galleryCategory,
-        imageUrl: uploadedUrl,
-        storagePath: uploadedPath,
-        displayOrder: galleryItems.length + 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const client = getSupabaseClient();
+      const { error } = await client.from('gallery').upsert(
+        {
+          id: itemId,
+          title,
+          caption: galleryCaption.trim(),
+          category: galleryCategory,
+          image_url: uploadedUrl,
+          storage_path: uploadedPath,
+          display_order: galleryItems.length + 1,
+        },
+        { onConflict: 'id' },
+      );
+
+      if (error) throw error;
       if (galleryPreview) URL.revokeObjectURL(galleryPreview);
       setGalleryTitle('');
       setGalleryCaption('');
       setGalleryFile(null);
       setGalleryPreview('');
+      await onDataChanged();
       onNotify(`Added "${title}" to website gallery.`);
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `gallery/${itemId}`);
+      onNotify(
+        `Failed to save gallery item: ${formatSupabaseError(error)}`,
+        'error',
+      );
     } finally {
       setSavingGallery(false);
     }
@@ -244,10 +258,16 @@ export function AdminMediaTab({
       if (item.storagePath) {
         await deleteMediaFile(item.storagePath);
       }
-      await deleteDoc(doc(db, 'gallery', item.id));
+      const client = getSupabaseClient();
+      const { error } = await client.from('gallery').delete().eq('id', item.id);
+      if (error) throw error;
+      await onDataChanged();
       onNotify(`Removed "${item.title}" from gallery.`);
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `gallery/${item.id}`);
+      onNotify(
+        `Failed to delete gallery item: ${formatSupabaseError(error)}`,
+        'error',
+      );
     }
   };
 

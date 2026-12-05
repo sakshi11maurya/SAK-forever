@@ -1,5 +1,3 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export type InterestType =
   | 'Work From Home Business Opportunity'
   | 'Work From Home Opportunity'
@@ -11,7 +9,8 @@ export type LeadStatus =
   | 'Contacted'
   | 'Interested'
   | 'Follow-up'
-  | 'Closed';
+  | 'Converted'
+  | 'Not Interested';
 
 export type ProductCategory =
   | 'Skincare'
@@ -30,18 +29,19 @@ export type GalleryCategory =
 
 export interface LeadRecord {
   id: string;
-  fullName: string;
-  whatsappNumber: string;
+  name: string;
+  phone: string;
   email?: string;
-  city: string;
-  state: string;
-  ageConfirmed: boolean;
-  interestType: InterestType;
+  city?: string;
+  state?: string;
+  interest: InterestType;
   message?: string;
+  status: LeadStatus;
+  ageConfirmed: boolean;
   consent: boolean;
-  leadStatus: LeadStatus;
-  submittedAt: Timestamp | null;
-  updatedAt: Timestamp | null;
+  sourceExternalId?: string;
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface ProductItem {
@@ -59,8 +59,8 @@ export interface ProductItem {
   galleryStoragePaths?: string[];
   displayOrder: number;
   isActive: boolean;
-  createdAt?: Timestamp | null;
-  updatedAt?: Timestamp | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }
 
 export interface GalleryItem {
@@ -71,8 +71,8 @@ export interface GalleryItem {
   imageUrl: string;
   storagePath?: string;
   displayOrder: number;
-  createdAt?: Timestamp | null;
-  updatedAt?: Timestamp | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }
 
 export interface SiteSettings {
@@ -83,5 +83,5 @@ export interface SiteSettings {
   aboutImageUrl?: string;
   aboutImageStoragePath?: string;
   whatsappNumber: string;
-  updatedAt?: Timestamp | null;
+  updatedAt?: string | null;
 }

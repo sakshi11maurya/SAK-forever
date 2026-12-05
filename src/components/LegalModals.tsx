@@ -1,7 +1,7 @@
 import { MessageCircle, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { DEFAULT_WHATSAPP_MESSAGE } from '../data/defaults';
-import { buildWhatsAppUrl } from '../lib/firebase';
+import { buildWhatsAppUrl } from '../lib/utils';
 
 export function FloatingWhatsApp({
   whatsappNumber,
@@ -77,10 +77,10 @@ export function LegalModal({ mode, onClose }: LegalModalProps) {
                   <strong className="text-[#2C1E16]">
                     2. How Your Data Is Used:
                   </strong>{' '}
-                  Your contact details are stored securely in Firebase Cloud
-                  Firestore and accessed solely by authorized SAK Glow &amp;
-                  Wellness administrators to respond to your enquiry via
-                  WhatsApp, phone call, or email.
+                  Your contact details are stored securely in our protected
+                  Supabase PostgreSQL database and accessed solely by
+                  authorized SAK Glow &amp; Wellness administrators to respond to
+                  your enquiry via WhatsApp, phone call, or email.
                 </p>
                 <p>
                   <strong className="text-[#2C1E16]">

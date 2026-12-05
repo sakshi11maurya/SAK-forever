@@ -8,14 +8,13 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { DEFAULT_WHATSAPP_MESSAGE, INDIAN_STATES } from '../data/defaults';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   buildWhatsAppUrl,
-  db,
-  handleFirestoreError,
-  OperationType,
-} from '../lib/firebase';
+  getTodayDateKeyIST,
+  normalizeIndianMobile,
+} from '../lib/utils';
 import type { InterestType } from '../types';
 
 interface LeadEnquiryFormProps {
@@ -26,7 +25,7 @@ interface LeadEnquiryFormProps {
 const INTEREST_OPTIONS: { value: InterestType; label: string }[] = [
   {
     value: 'Work From Home Business Opportunity',
-    label: 'Work From Home Opportunity',
+    label: 'Work From Home Business Opportunity',
   },
   {
     value: 'Product Information',
@@ -34,40 +33,39 @@ const INTEREST_OPTIONS: { value: InterestType; label: string }[] = [
   },
   {
     value: 'Both',
-    label: 'Both',
+    label: 'Both (Opportunity & Products)',
   },
 ];
 
-function normalizeIndianMobile(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
-  if (digits.length === 12 && digits.startsWith('91')) {
-    return digits.slice(2);
+function generateLeadUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
   }
-  if (digits.length === 11 && digits.startsWith('0')) {
-    return digits.slice(1);
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
   }
-  return digits;
-}
-
-function getTodayDateKey(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 export function LeadEnquiryForm({
   whatsappNumber,
   onOpenPrivacyPolicy,
 }: LeadEnquiryFormProps) {
-  const [fullName, setFullName] = useState('');
-  const [whatsappInput, setWhatsappInput] = useState('');
+  const [name, setName] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
   const [email, setEmail] = useState('');
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('');
   const [ageConfirmed, setAgeConfirmed] = useState(false);
-  const [interestType, setInterestType] = useState<InterestType>(
+  const [interest, setInterest] = useState<InterestType>(
     'Work From Home Business Opportunity',
   );
   const [message, setMessage] = useState('');
@@ -76,16 +74,23 @@ export function LeadEnquiryForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [submittedData, setSubmittedData] = useState<{
+    leadId: string;
     name: string;
     interest: InterestType;
   } | null>(null);
 
+  const requiresAdultAge =
+    interest === 'Work From Home Business Opportunity' ||
+    interest === 'Work From Home Opportunity' ||
+    interest === 'Both';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorText(null);
 
-    const trimmedName = fullName.trim();
-    const cleanedPhone = normalizeIndianMobile(whatsappInput);
+    const trimmedName = name.trim();
+    const cleanedPhone = normalizeIndianMobile(phoneInput);
     const trimmedEmail = email.trim();
     const trimmedCity = city.trim();
     const trimmedState = stateName.trim();
@@ -98,7 +103,7 @@ export function LeadEnquiryForm({
 
     if (!/^[6-9][0-9]{9}$/.test(cleanedPhone)) {
       setErrorText(
-        'Please enter a valid 10-digit Indian WhatsApp mobile number starting with 6, 7, 8, or 9.',
+        'Please enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.',
       );
       return;
     }
@@ -111,76 +116,95 @@ export function LeadEnquiryForm({
       return;
     }
 
-    if (trimmedCity.length < 2 || trimmedCity.length > 80) {
-      setErrorText('Please enter your city.');
-      return;
-    }
-
-    if (trimmedState.length < 2 || trimmedState.length > 80) {
-      setErrorText('Please select your state.');
-      return;
-    }
-
-    if (!ageConfirmed) {
+    if (trimmedCity.length === 1 || trimmedCity.length > 80) {
       setErrorText(
-        'Only adults aged 18 years or above may register interest in this opportunity.',
+        'If entering a city, please provide at least 2 characters (max 80).',
+      );
+      return;
+    }
+
+    if (trimmedState.length > 80) {
+      setErrorText('Please choose a valid state or leave it unselected.');
+      return;
+    }
+
+    if (requiresAdultAge && !ageConfirmed) {
+      setErrorText(
+        'Only adults aged 18 years or above may register interest in the business opportunity.',
       );
       return;
     }
 
     if (!consent) {
       setErrorText(
-        'Please confirm consent so SAK Glow & Wellness can contact you about your enquiry.',
+        'Please confirm consent so SAK Glow & Wellness can contact you regarding your enquiry.',
       );
       return;
     }
 
-    const todayKey = getTodayDateKey();
+    if (!isSupabaseConfigured || !supabase) {
+      setErrorText(
+        'Online enquiry saving is not connected yet (Supabase credentials are missing). Please click "Chat Directly With Me" on WhatsApp below.',
+      );
+      return;
+    }
+
+    const todayKey = getTodayDateKeyIST();
     const dedupId = `${cleanedPhone}_${todayKey}`;
     const localStorageKey = `sak_lead_submitted_${dedupId}`;
 
     try {
       if (window.localStorage.getItem(localStorageKey) === '1') {
         setErrorText(
-          'An enquiry with this WhatsApp number has already been submitted today. You can connect directly using Chat Directly With Me below.',
+          'An enquiry with this mobile number has already been submitted today. You can connect directly using Chat Directly With Me below.',
         );
         return;
       }
     } catch {
-      // Ignore storage access errors
+      // Ignore storage access restrictions
     }
 
     setIsSubmitting(true);
-
-    const leadId = `lead_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-    const payload: Record<string, unknown> = {
-      fullName: trimmedName,
-      whatsappNumber: cleanedPhone,
-      city: trimmedCity,
-      state: trimmedState,
-      ageConfirmed: true,
-      interestType,
-      consent: true,
-      leadStatus: 'New',
-      submittedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-
-    if (trimmedEmail) {
-      payload.email = trimmedEmail;
-    }
-    if (trimmedMessage) {
-      payload.message = trimmedMessage.slice(0, 1000);
-    }
+    const leadId = generateLeadUuid();
 
     try {
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'leads', leadId), payload);
-      batch.set(doc(db, 'leadDeduplication', dedupId), {
-        createdAt: serverTimestamp(),
+      // IMPORTANT: Do NOT chain .select() after .insert() because anonymous visitors
+      // only have INSERT permission on public.leads and cannot read any rows.
+      const { error } = await supabase.from('leads').insert({
+        id: leadId,
+        name: trimmedName,
+        phone: cleanedPhone,
+        email: trimmedEmail ? trimmedEmail.slice(0, 150) : null,
+        city: trimmedCity ? trimmedCity.slice(0, 80) : null,
+        state: trimmedState ? trimmedState.slice(0, 80) : null,
+        interest,
+        message: trimmedMessage ? trimmedMessage.slice(0, 1000) : null,
+        status: 'New',
+        age_confirmed: ageConfirmed,
+        consent: true,
       });
-      await batch.commit();
+
+      if (error) {
+        if (
+          error.code === '23505' ||
+          error.message.includes('DUPLICATE_DAILY_LEAD')
+        ) {
+          setErrorText(
+            'An enquiry with this mobile number has already been submitted today. Please connect directly via WhatsApp below.',
+          );
+          return;
+        }
+        if (error.code === '42501') {
+          setErrorText(
+            'Your enquiry could not be verified by database security checks. Please confirm all required fields and try again.',
+          );
+          return;
+        }
+        setErrorText(
+          `Unable to submit your enquiry right now (${error.message}). Please try again or message us directly on WhatsApp below.`,
+        );
+        return;
+      }
 
       try {
         window.localStorage.setItem(localStorageKey, '1');
@@ -189,17 +213,23 @@ export function LeadEnquiryForm({
       }
 
       setSubmittedData({
+        leadId,
         name: trimmedName,
-        interest: interestType,
+        interest,
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      if (msg.includes('permission-denied') || msg.includes('PERMISSION_DENIED')) {
+      if (
+        msg.toLowerCase().includes('fetch') ||
+        msg.toLowerCase().includes('network')
+      ) {
         setErrorText(
-          'We could not complete your submission right now—this number may have already been registered today. Please connect via WhatsApp directly below.',
+          'Network connection issue while saving your enquiry. Please check your internet and try again.',
         );
       } else {
-        handleFirestoreError(error, OperationType.CREATE, `leads/${leadId}`);
+        setErrorText(
+          'Something went wrong while submitting your enquiry. Please try again or connect via WhatsApp below.',
+        );
       }
     } finally {
       setIsSubmitting(false);
@@ -222,7 +252,7 @@ export function LeadEnquiryForm({
         <h2 className="font-editorial text-3xl font-semibold text-[#2C1E16] mb-2">
           Thank you, {submittedData.name}
         </h2>
-        <p className="text-sm text-[#5C4738] leading-relaxed mb-5">
+        <p className="text-sm text-[#5C4738] leading-relaxed mb-4">
           Your enquiry for{' '}
           <span className="font-semibold text-[#2C1E16]">
             {submittedData.interest}
@@ -231,10 +261,17 @@ export function LeadEnquiryForm({
           shortly.
         </p>
 
+        <div className="rounded-xl bg-[#FAF7F2]/90 border border-[#C9A45C]/40 px-4 py-3 mb-4 flex items-center justify-between gap-2 text-xs">
+          <span className="text-[#5C4738] font-medium">Reference ID</span>
+          <span className="font-mono text-[#2C1E16] font-semibold tabular-nums">
+            {submittedData.leadId}
+          </span>
+        </div>
+
         <div className="bg-[#FAF7F2]/85 border border-[#C9A45C]/35 rounded-xl p-4 mb-6 text-xs text-[#5C4738] leading-relaxed">
           For immediate guidance on the work-from-home model or product details,
-          continue directly to WhatsApp below. No private form fields are placed
-          in public links.
+          continue directly to WhatsApp below. Your contact details remain
+          private.
         </div>
 
         <a
@@ -251,8 +288,8 @@ export function LeadEnquiryForm({
           type="button"
           onClick={() => {
             setSubmittedData(null);
-            setFullName('');
-            setWhatsappInput('');
+            setName('');
+            setPhoneInput('');
             setEmail('');
             setCity('');
             setStateName('');
@@ -304,18 +341,18 @@ export function LeadEnquiryForm({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <label
-              htmlFor="lead-fullName"
+              htmlFor="lead-name"
               className="block text-xs font-semibold text-[#2C1E16] mb-1"
             >
               Full Name <span className="text-[#96722E]">*</span>
             </label>
             <input
-              id="lead-fullName"
+              id="lead-name"
               type="text"
               required
               maxLength={100}
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Ananya Sharma"
               className="w-full rounded-xl border border-[#2C1E16]/18 bg-white/95 px-3.5 py-2.5 text-sm text-[#2C1E16] placeholder:text-[#5C4738]/45 transition-all duration-200 focus:outline-none focus:border-[#96722E] focus:ring-4 focus:ring-[#C9A45C]/25 focus:bg-white"
             />
@@ -323,19 +360,19 @@ export function LeadEnquiryForm({
 
           <div>
             <label
-              htmlFor="lead-whatsapp"
+              htmlFor="lead-phone"
               className="block text-xs font-semibold text-[#2C1E16] mb-1"
             >
-              WhatsApp Number <span className="text-[#96722E]">*</span>
+              Mobile / WhatsApp Number <span className="text-[#96722E]">*</span>
             </label>
             <input
-              id="lead-whatsapp"
+              id="lead-phone"
               type="tel"
               inputMode="numeric"
               required
               maxLength={14}
-              value={whatsappInput}
-              onChange={(e) => setWhatsappInput(e.target.value)}
+              value={phoneInput}
+              onChange={(e) => setPhoneInput(e.target.value)}
               placeholder="10-digit Indian mobile"
               className="w-full rounded-xl border border-[#2C1E16]/18 bg-white/95 px-3.5 py-2.5 text-sm text-[#2C1E16] placeholder:text-[#5C4738]/45 tabular-nums transition-all duration-200 focus:outline-none focus:border-[#96722E] focus:ring-4 focus:ring-[#C9A45C]/25 focus:bg-white"
             />
@@ -366,12 +403,11 @@ export function LeadEnquiryForm({
               htmlFor="lead-city"
               className="block text-xs font-semibold text-[#2C1E16] mb-1"
             >
-              City <span className="text-[#96722E]">*</span>
+              City <span className="text-[#5C4738]/75">(optional)</span>
             </label>
             <input
               id="lead-city"
               type="text"
-              required
               maxLength={80}
               value={city}
               onChange={(e) => setCity(e.target.value)}
@@ -385,16 +421,15 @@ export function LeadEnquiryForm({
               htmlFor="lead-state"
               className="block text-xs font-semibold text-[#2C1E16] mb-1"
             >
-              State <span className="text-[#96722E]">*</span>
+              State <span className="text-[#5C4738]/75">(optional)</span>
             </label>
             <select
               id="lead-state"
-              required
               value={stateName}
               onChange={(e) => setStateName(e.target.value)}
               className="w-full rounded-xl border border-[#2C1E16]/18 bg-white/95 px-3.5 py-2.5 text-sm text-[#2C1E16] transition-all duration-200 focus:outline-none focus:border-[#96722E] focus:ring-4 focus:ring-[#C9A45C]/25 focus:bg-white"
             >
-              <option value="">Select State</option>
+              <option value="">Select State (optional)</option>
               {INDIAN_STATES.map((st) => (
                 <option key={st} value={st}>
                   {st}
@@ -406,23 +441,23 @@ export function LeadEnquiryForm({
 
         <div>
           <span className="block text-xs font-semibold text-[#2C1E16] mb-1.5">
-            Interest Type <span className="text-[#96722E]">*</span>
+            Interest / Service <span className="text-[#96722E]">*</span>
           </span>
           <div className="grid grid-cols-1 gap-1.5 bg-[#FAF7F2]/80 p-1.5 rounded-xl border border-[#C9A45C]/35">
             {INTEREST_OPTIONS.map((option) => {
-              const active = interestType === option.value;
+              const active = interest === option.value;
               return (
                 <button
                   key={option.value}
                   type="button"
-                  onClick={() => setInterestType(option.value)}
+                  onClick={() => setInterest(option.value)}
                   className={`px-3 py-2 rounded-lg text-xs font-semibold text-left transition-all cursor-pointer flex items-center justify-between ${
                     active
                       ? 'bg-[#2C1E16] text-[#FAF7F2] shadow-xs'
                       : 'text-[#5C4738] hover:text-[#2C1E16] hover:bg-white/70'
                   }`}
                 >
-                  <span>{option.value}</span>
+                  <span>{option.label}</span>
                   {active && (
                     <span className="w-2 h-2 rounded-full bg-[#C9A45C] shrink-0" />
                   )}
@@ -437,7 +472,7 @@ export function LeadEnquiryForm({
             htmlFor="lead-message"
             className="block text-xs font-semibold text-[#2C1E16] mb-1"
           >
-            Additional Message{' '}
+            Message{' '}
             <span className="text-[#5C4738]/75">(optional)</span>
           </label>
           <textarea
@@ -461,7 +496,14 @@ export function LeadEnquiryForm({
             />
             <span className="text-xs text-[#2C1E16] leading-snug">
               I confirm that I am <strong>18 years of age or above</strong>{' '}
-              (required for business opportunity enquiries).
+              {requiresAdultAge ? (
+                <span className="text-[#96722E] font-medium">
+                  (required for business opportunity)
+                </span>
+              ) : (
+                <span className="text-[#5C4738]/80">(recommended)</span>
+              )}
+              .
             </span>
           </label>
 
