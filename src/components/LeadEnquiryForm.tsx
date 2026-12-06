@@ -37,6 +37,22 @@ const INTEREST_OPTIONS: { value: InterestType; label: string }[] = [
   },
 ];
 
+function mapInterestToDbValue(rawInterest: string): InterestType {
+  if (
+    rawInterest === 'Both (Opportunity & Products)' ||
+    rawInterest === 'Both'
+  ) {
+    return 'Both';
+  }
+  if (rawInterest === 'Product Information') {
+    return 'Product Information';
+  }
+  if (rawInterest === 'Work From Home Opportunity') {
+    return 'Work From Home Opportunity';
+  }
+  return 'Work From Home Business Opportunity';
+}
+
 function generateLeadUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -166,6 +182,11 @@ export function LeadEnquiryForm({
 
     setIsSubmitting(true);
     const leadId = generateLeadUuid();
+    const dbInterest = mapInterestToDbValue(interest);
+    const explicitAgeConfirmed = Boolean(
+      requiresAdultAge ? ageConfirmed === true : ageConfirmed,
+    );
+    const explicitConsent = Boolean(consent === true);
 
     try {
       // IMPORTANT: Do NOT chain .select() after .insert() because anonymous visitors
@@ -177,31 +198,42 @@ export function LeadEnquiryForm({
         email: trimmedEmail ? trimmedEmail.slice(0, 150) : null,
         city: trimmedCity ? trimmedCity.slice(0, 80) : null,
         state: trimmedState ? trimmedState.slice(0, 80) : null,
-        interest,
+        interest: dbInterest,
         message: trimmedMessage ? trimmedMessage.slice(0, 1000) : null,
         status: 'New',
-        age_confirmed: ageConfirmed,
-        consent: true,
+        age_confirmed: explicitAgeConfirmed,
+        consent: explicitConsent,
       });
 
       if (error) {
+        console.error('Supabase lead insert error:', {
+          code: error.code,
+          message: error.message,
+          details: error.details,
+          hint: error.hint,
+        });
+
+        const exactErrorText = [
+          error.code ? `[${error.code}]` : '',
+          error.message,
+          error.details ? `(${error.details})` : '',
+          error.hint ? `Hint: ${error.hint}` : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+
         if (
           error.code === '23505' ||
           error.message.includes('DUPLICATE_DAILY_LEAD')
         ) {
           setErrorText(
-            'An enquiry with this mobile number has already been submitted today. Please connect directly via WhatsApp below.',
+            `An enquiry with this mobile number has already been submitted today. Please connect directly via WhatsApp below. (${exactErrorText})`,
           );
           return;
         }
-        if (error.code === '42501') {
-          setErrorText(
-            'Your enquiry could not be verified by database security checks. Please confirm all required fields and try again.',
-          );
-          return;
-        }
+
         setErrorText(
-          `Unable to submit your enquiry right now (${error.message}). Please try again or message us directly on WhatsApp below.`,
+          `Unable to submit your enquiry: ${exactErrorText}. Please check your details or message us directly on WhatsApp below.`,
         );
         return;
       }
@@ -215,20 +247,21 @@ export function LeadEnquiryForm({
       setSubmittedData({
         leadId,
         name: trimmedName,
-        interest,
+        interest: dbInterest,
       });
     } catch (error) {
+      console.error('Unexpected lead insert error:', error);
       const msg = error instanceof Error ? error.message : String(error);
       if (
         msg.toLowerCase().includes('fetch') ||
         msg.toLowerCase().includes('network')
       ) {
         setErrorText(
-          'Network connection issue while saving your enquiry. Please check your internet and try again.',
+          `Network connection issue while saving your enquiry (${msg}). Please check your internet and try again.`,
         );
       } else {
         setErrorText(
-          'Something went wrong while submitting your enquiry. Please try again or connect via WhatsApp below.',
+          `Error while submitting your enquiry: ${msg}. Please try again or connect via WhatsApp below.`,
         );
       }
     } finally {

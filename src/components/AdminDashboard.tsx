@@ -74,7 +74,17 @@ export function AdminDashboard({
   const [authError, setAuthError] = useState<string | null>(null);
   const [isAuthorizedAdmin, setIsAuthorizedAdmin] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
+  const [iframeOAuthUrl, setIframeOAuthUrl] = useState<string | null>(null);
   const [copiedUid, setCopiedUid] = useState(false);
+
+  const isEmbeddedIframe = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  }, []);
 
   const [activeSection, setActiveSection] = useState<AdminSection>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -97,9 +107,10 @@ export function AdminDashboard({
     }, 5000);
   };
 
-  // Verify admin membership strictly against public.admin_users (keyed by auth.uid())
+  // Verify admin membership strictly via server-side public.is_admin() (or admin_users row)
   const verifySessionAdmin = useCallback(async (session: Session | null) => {
-    if (!session?.user || !supabase) {
+    const client = supabase;
+    if (!session?.user || !client) {
       setUser(null);
       setIsAuthorizedAdmin(false);
       setAuthLoading(false);
@@ -107,18 +118,24 @@ export function AdminDashboard({
     }
 
     setUser(session.user);
+    setAuthLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('admin_users')
-        .select('user_id, role')
-        .eq('user_id', session.user.id)
-        .maybeSingle();
-
-      if (error) {
-        console.warn('Admin role verification check failed:', error.message);
-        setIsAuthorizedAdmin(false);
+      const { data: rpcIsAdmin, error: rpcError } = await client.rpc('is_admin');
+      if (!rpcError) {
+        setIsAuthorizedAdmin(Boolean(rpcIsAdmin));
       } else {
-        setIsAuthorizedAdmin(Boolean(data && data.role === 'admin'));
+        const { data, error } = await client
+          .from('admin_users')
+          .select('user_id, role')
+          .eq('user_id', session.user.id)
+          .maybeSingle();
+
+        if (error) {
+          console.warn('Admin role verification check failed:', error.message);
+          setIsAuthorizedAdmin(false);
+        } else {
+          setIsAuthorizedAdmin(Boolean(data && data.role === 'admin'));
+        }
       }
     } catch {
       setIsAuthorizedAdmin(false);
@@ -128,35 +145,126 @@ export function AdminDashboard({
   }, []);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    const client = supabase;
+    const searchParams = new URLSearchParams(window.location.search);
+    const rawHash = window.location.hash.startsWith('#')
+      ? window.location.hash.slice(1)
+      : window.location.hash;
+    const hashParams = new URLSearchParams(rawHash);
+
     const oauthErr =
-      params.get('error_description') || params.get('error') || null;
+      searchParams.get('error_description') ||
+      hashParams.get('error_description') ||
+      searchParams.get('error') ||
+      hashParams.get('error') ||
+      null;
     if (oauthErr) {
       setAuthError(oauthErr);
     }
 
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !client) {
       setAuthLoading(false);
       return;
     }
 
+    const accessToken = hashParams.get('access_token');
+    const refreshToken = hashParams.get('refresh_token');
+    const hasHashTokens = Boolean(accessToken && refreshToken);
+    const hasPkceCode = searchParams.has('code');
+
     let isMounted = true;
-    void supabase.auth.getSession().then(({ data, error }) => {
-      if (!isMounted) return;
-      if (error) {
-        setAuthError(error.message);
-        setAuthLoading(false);
-        return;
+    let checkSeq = 0;
+
+    const cleanOAuthUrl = () => {
+      try {
+        window.sessionStorage.removeItem('sak_admin_oauth_pending');
+      } catch {
+        // Ignore storage restrictions
       }
-      void verifySessionAdmin(data.session);
-    });
+      if (
+        window.location.hash.includes('access_token=') ||
+        window.location.hash.includes('refresh_token=') ||
+        searchParams.has('code')
+      ) {
+        try {
+          window.history.replaceState({}, '', '/?view=admin#admin');
+        } catch {
+          window.location.hash = '#admin';
+        }
+      }
+    };
+
+    const runVerification = async (session: Session | null) => {
+      const seq = ++checkSeq;
+      if (!isMounted) return;
+      if (session) {
+        cleanOAuthUrl();
+      }
+      await verifySessionAdmin(session);
+      if (seq !== checkSeq || !isMounted) return;
+    };
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = client.auth.onAuthStateChange((event, session) => {
       if (!isMounted) return;
-      void verifySessionAdmin(session);
+      if (event === 'SIGNED_OUT') {
+        void runVerification(null);
+        return;
+      }
+      if (session) {
+        void runVerification(session);
+      } else if (event === 'INITIAL_SESSION' && !hasHashTokens && !hasPkceCode) {
+        void runVerification(null);
+      }
     });
+
+    const initializeAuth = async () => {
+      try {
+        const { data, error } = await client.auth.getSession();
+        if (!isMounted) return;
+
+        if (error) {
+          setAuthError(error.message);
+          setAuthLoading(false);
+          return;
+        }
+
+        if (data.session) {
+          await runVerification(data.session);
+          return;
+        }
+
+        // Fallback: if Supabase returned #access_token=... in URL hash but getSession()
+        // did not consume it yet, hydrate the session explicitly.
+        if (hasHashTokens && accessToken && refreshToken) {
+          const { data: hydrated, error: hydrateError } =
+            await client.auth.setSession({
+              access_token: accessToken,
+              refresh_token: refreshToken,
+            });
+          if (!isMounted) return;
+          if (hydrateError) {
+            setAuthError(hydrateError.message);
+            setAuthLoading(false);
+            return;
+          }
+          await runVerification(hydrated.session);
+          return;
+        }
+
+        // If no OAuth callback parameters exist, stop loading immediately.
+        if (!hasPkceCode) {
+          await runVerification(null);
+        }
+      } catch (err) {
+        if (!isMounted) return;
+        setAuthError(formatSupabaseError(err));
+        setAuthLoading(false);
+      }
+    };
+
+    void initializeAuth();
 
     return () => {
       isMounted = false;
@@ -266,12 +374,19 @@ export function AdminDashboard({
   const handleSignIn = async () => {
     if (!supabase) return;
     setAuthError(null);
+    setIframeOAuthUrl(null);
     setSigningIn(true);
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
+      try {
+        window.sessionStorage.setItem('sak_admin_oauth_pending', '1');
+      } catch {
+        // Ignore storage errors
+      }
+      const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: `${window.location.origin}/?view=admin#admin`,
+          redirectTo: `${window.location.origin}/?view=admin`,
+          skipBrowserRedirect: isEmbeddedIframe,
           queryParams: {
             prompt: 'select_account',
           },
@@ -279,6 +394,11 @@ export function AdminDashboard({
       });
       if (error) {
         setAuthError(error.message);
+        setSigningIn(false);
+        return;
+      }
+      if (isEmbeddedIframe && data?.url) {
+        setIframeOAuthUrl(data.url);
         setSigningIn(false);
       }
     } catch (err) {
@@ -290,6 +410,11 @@ export function AdminDashboard({
   const handleSignOut = async () => {
     if (!supabase) return;
     try {
+      try {
+        window.sessionStorage.removeItem('sak_admin_oauth_pending');
+      } catch {
+        // Ignore storage errors
+      }
       await supabase.auth.signOut();
       setUser(null);
       setIsAuthorizedAdmin(false);
@@ -406,6 +531,10 @@ export function AdminDashboard({
             </code>{' '}
             and{' '}
             <code className="font-mono text-xs bg-[#F3ECE1] px-1.5 py-0.5 rounded">
+              VITE_SUPABASE_ANON_KEY
+            </code>{' '}
+            or{' '}
+            <code className="font-mono text-xs bg-[#F3ECE1] px-1.5 py-0.5 rounded">
               VITE_SUPABASE_PUBLISHABLE_KEY
             </code>
             ) and run the SQL schema migration to enable Google Sign-In and lead
@@ -455,14 +584,32 @@ export function AdminDashboard({
               {authError}
             </div>
           )}
-          <button
-            type="button"
-            disabled={signingIn}
-            onClick={handleSignIn}
-            className="w-full py-3 px-5 rounded-xl bg-[#2C1E16] text-[#FAF7F2] text-sm font-semibold hover:bg-[#3F2B20] disabled:opacity-65 transition-colors cursor-pointer mb-4"
-          >
-            {signingIn ? 'Redirecting to Google...' : 'Sign in with Google'}
-          </button>
+          {iframeOAuthUrl ? (
+            <div className="mb-4 space-y-3">
+              <div className="rounded-xl border border-[#C9A45C]/50 bg-[#F3ECE1] px-3.5 py-2.5 text-xs text-[#5C4738] text-left leading-relaxed">
+                Google Sign-In cannot run inside an embedded preview frame. Open
+                sign-in in a new browser tab, or sign in directly on your live
+                Vercel URL.
+              </div>
+              <a
+                href={iframeOAuthUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full inline-flex items-center justify-center py-3 px-5 rounded-xl bg-[#2C1E16] text-[#FAF7F2] text-sm font-semibold hover:bg-[#3F2B20] transition-colors"
+              >
+                Continue Google Sign-In in New Tab
+              </a>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={handleSignIn}
+              className="w-full py-3 px-5 rounded-xl bg-[#2C1E16] text-[#FAF7F2] text-sm font-semibold hover:bg-[#3F2B20] disabled:opacity-65 transition-colors cursor-pointer mb-4"
+            >
+              {signingIn ? 'Preparing Google Sign-In...' : 'Sign in with Google'}
+            </button>
+          )}
           <button
             type="button"
             onClick={onExitAdmin}

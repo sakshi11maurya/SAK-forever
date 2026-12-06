@@ -23,11 +23,33 @@ import {
 } from './lib/supabase';
 import type { GalleryItem, ProductItem, SiteSettings } from './types';
 
+const ADMIN_OAUTH_PENDING_KEY = 'sak_admin_oauth_pending';
+
 function checkIsAdminUrl(): boolean {
   if (typeof window === 'undefined') return false;
   const params = new URLSearchParams(window.location.search);
+  const hash = window.location.hash || '';
+  const hasOAuthHash =
+    hash.includes('access_token=') ||
+    hash.includes('refresh_token=') ||
+    hash.includes('error_description=') ||
+    hash.includes('error=');
+
+  let hasPendingOAuth = false;
+  try {
+    hasPendingOAuth =
+      window.sessionStorage.getItem(ADMIN_OAUTH_PENDING_KEY) === '1';
+  } catch {
+    hasPendingOAuth = false;
+  }
+
   return (
-    window.location.hash === '#admin' || params.get('view') === 'admin'
+    hash === '#admin' ||
+    hash.startsWith('#admin') ||
+    params.get('view') === 'admin' ||
+    hasOAuthHash ||
+    (params.has('code') && hasPendingOAuth) ||
+    hasPendingOAuth
   );
 }
 
@@ -150,7 +172,26 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!supabase) return;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
+        if (checkIsAdminUrl()) {
+          setIsAdminView(true);
+        }
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
   const clearAdminUrlParams = () => {
+    try {
+      window.sessionStorage.removeItem(ADMIN_OAUTH_PENDING_KEY);
+    } catch {
+      // Ignore storage access errors
+    }
     try {
       const url = new URL(window.location.href);
       url.searchParams.delete('view');

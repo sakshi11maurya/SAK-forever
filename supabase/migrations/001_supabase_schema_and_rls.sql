@@ -357,6 +357,14 @@ CREATE POLICY "site_settings_admin_write"
   USING (public.is_admin())
   WITH CHECK (public.is_admin());
 
+-- Explicit table privileges matching the RLS policies above
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT INSERT ON TABLE public.leads TO anon, authenticated;
+GRANT SELECT, UPDATE, DELETE ON TABLE public.leads TO authenticated;
+GRANT SELECT ON TABLE public.admin_users TO authenticated;
+GRANT SELECT ON TABLE public.products, public.gallery, public.site_settings TO anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON TABLE public.products, public.gallery, public.site_settings TO authenticated;
+
 -- 9. Supabase Storage Bucket & Policies (sak-media)
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES (
