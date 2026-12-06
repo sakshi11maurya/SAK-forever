@@ -36,13 +36,17 @@ RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, auth
 AS $$
   SELECT auth.uid() IS NOT NULL
     AND EXISTS (
       SELECT 1
       FROM public.admin_users au
+      JOIN auth.users u ON u.id = au.user_id
       WHERE au.user_id = auth.uid()
+        AND au.role = 'admin'
+        AND u.email_confirmed_at IS NOT NULL
+        AND lower(coalesce(u.email, '')) = 'mouryaji9893@gmail.com'
     );
 $$;
 

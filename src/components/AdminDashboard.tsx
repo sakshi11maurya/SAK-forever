@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AUTHORIZED_ADMIN_EMAIL,
   DEFAULT_GALLERY,
   DEFAULT_PRODUCTS,
   DEFAULT_SITE_SETTINGS,
@@ -107,7 +108,7 @@ export function AdminDashboard({
     }, 5000);
   };
 
-  // Verify admin membership strictly via server-side public.is_admin() (or admin_users row)
+  // Verify admin membership via BOTH verified authorized Gmail AND server-side public.is_admin()
   const verifySessionAdmin = useCallback(async (session: Session | null) => {
     const client = supabase;
     if (!session?.user || !client) {
@@ -119,6 +120,17 @@ export function AdminDashboard({
 
     setUser(session.user);
     setAuthLoading(true);
+
+    const normalizedEmail = (session.user.email || '').trim().toLowerCase();
+    const isVerifiedEmail = Boolean(
+      session.user.email_confirmed_at || session.user.confirmed_at,
+    );
+    if (!isVerifiedEmail || normalizedEmail !== AUTHORIZED_ADMIN_EMAIL) {
+      setIsAuthorizedAdmin(false);
+      setAuthLoading(false);
+      return;
+    }
+
     try {
       const { data: rpcIsAdmin, error: rpcError } = await client.rpc('is_admin');
       if (!rpcError) {
@@ -398,7 +410,16 @@ export function AdminDashboard({
         return;
       }
       if (isEmbeddedIframe && data?.url) {
-        setIframeOAuthUrl(data.url);
+        try {
+          const parsedUrl = new URL(data.url);
+          if (parsedUrl.protocol === 'https:') {
+            setIframeOAuthUrl(parsedUrl.toString());
+          } else {
+            setAuthError('Unexpected OAuth redirect protocol.');
+          }
+        } catch {
+          setAuthError('Invalid OAuth redirect URL.');
+        }
         setSigningIn(false);
       }
     } catch (err) {

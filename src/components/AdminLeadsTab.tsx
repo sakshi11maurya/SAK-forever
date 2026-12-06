@@ -145,9 +145,18 @@ export function LeadStatusBadge({ status }: { status: LeadStatus }) {
   );
 }
 
-function escapeCsv(val: unknown): string {
+function escapeCsv(val: unknown, allowLeadingPlus = false): string {
   const s = String(val ?? '');
-  return `"${s.replace(/"/g, '""')}"`;
+  const trimmedStart = s.trimStart();
+  const isFormulaTrigger =
+    trimmedStart.startsWith('=') ||
+    trimmedStart.startsWith('-') ||
+    trimmedStart.startsWith('@') ||
+    s.startsWith('\t') ||
+    s.startsWith('\r') ||
+    (!allowLeadingPlus && trimmedStart.startsWith('+'));
+  const safeVal = isFormulaTrigger ? `'${s}` : s;
+  return `"${safeVal.replace(/"/g, '""')}"`;
 }
 
 export function AdminLeadsTab({
@@ -399,7 +408,7 @@ export function AdminLeadsTab({
     const rows = filteredLeads.map((l) => [
       escapeCsv(l.id),
       escapeCsv(l.name),
-      escapeCsv(`+91 ${l.phone}`),
+      escapeCsv(`+91 ${l.phone}`, true),
       escapeCsv(l.email || ''),
       escapeCsv(l.city || ''),
       escapeCsv(l.state || ''),
@@ -412,7 +421,7 @@ export function AdminLeadsTab({
     ]);
 
     const csvContent = [
-      headers.map(escapeCsv).join(','),
+      headers.map((h) => escapeCsv(h)).join(','),
       ...rows.map((r) => r.join(',')),
     ].join('\n');
 
